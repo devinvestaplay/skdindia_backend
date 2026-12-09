@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { PublicSettingsController } from './public-settings.controller.js';
+import { SettingsController } from './settings.controller.js';
+import { SettingsService } from './settings.service.js';
 
-/**
- * SettingsModule — Phase 1 foundation.
- * Future phases will manage site-level navigation, footer, contact details,
- * and feature flags.
- */
-@Module({})
+@Module({
+  controllers: [SettingsController, PublicSettingsController],
+  providers: [SettingsService],
+  exports: [SettingsService],
+})
 export class SettingsModule {}

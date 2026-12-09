@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
+import { EnquiriesController } from './enquiries.controller.js';
+import { EnquiriesService } from './enquiries.service.js';
+import { PublicEnquiriesController } from './public-enquiries.controller.js';
 
-/**
- * EnquiriesModule — Phase 1 foundation.
- * Future phases will ingest and manage public lead/enquiry submissions per site.
- */
-@Module({})
+@Module({
+  controllers: [EnquiriesController, PublicEnquiriesController],
+  providers: [EnquiriesService],
+  exports: [EnquiriesService],
+})
 export class EnquiriesModule {}

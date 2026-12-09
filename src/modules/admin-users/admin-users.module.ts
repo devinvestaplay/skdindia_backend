@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { AdminUsersController } from './admin-users.controller.js';
+import { AdminUsersService } from './admin-users.service.js';
 
-/**
- * AdminUsersModule — Phase 1 foundation.
- * Future phases will add CMS admin user management and role assignments.
- */
-@Module({})
+@Module({
+  controllers: [AdminUsersController],
+  providers: [AdminUsersService],
+  exports: [AdminUsersService],
+})
 export class AdminUsersModule {}

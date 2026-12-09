@@ -13,6 +13,18 @@ export interface DashboardOverviewResponse {
     publishedPages: number;
     mediaAssets: number;
   };
+  enquiryMetrics: {
+    newEnquiriesToday: number;
+    pendingFollowUps: number;
+    recentLeads: Array<{
+      id: string;
+      fullName: string;
+      projectNameSnapshot: string | null;
+      source: string;
+      status: string;
+      createdAt: Date;
+    }>;
+  };
 }
 
 export interface RecentActivityItem {
@@ -33,6 +45,11 @@ export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getOverview(site: ResolvedSiteContext): Promise<DashboardOverviewResponse> {
+    const now = new Date();
+    const startOfToday = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+
     const [
       totalProjects,
       publishedProjects,
@@ -41,6 +58,9 @@ export class DashboardService {
       totalEnquiries,
       publishedPages,
       mediaAssets,
+      newEnquiriesToday,
+      pendingFollowUps,
+      recentLeads,
     ] = await Promise.all([
       this.prisma.projectSite.count({
         where: { siteId: site.id },
@@ -65,6 +85,34 @@ export class DashboardService {
           OR: [{ siteId: site.id }, { isShared: true }],
         },
       }),
+      this.prisma.enquiry.count({
+        where: { siteId: site.id, createdAt: { gte: startOfToday } },
+      }),
+      this.prisma.enquiry.count({
+        where: {
+          siteId: site.id,
+          OR: [
+            { status: 'FOLLOW_UP' },
+            {
+              followUpAt: { lte: now },
+              status: { notIn: ['CONVERTED', 'CLOSED', 'SPAM'] },
+            },
+          ],
+        },
+      }),
+      this.prisma.enquiry.findMany({
+        where: { siteId: site.id },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        select: {
+          id: true,
+          fullName: true,
+          projectNameSnapshot: true,
+          source: true,
+          status: true,
+          createdAt: true,
+        },
+      }),
     ]);
 
     return {
@@ -77,6 +125,11 @@ export class DashboardService {
         totalEnquiries,
         publishedPages,
         mediaAssets,
+      },
+      enquiryMetrics: {
+        newEnquiriesToday,
+        pendingFollowUps,
+        recentLeads,
       },
     };
   }

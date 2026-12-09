@@ -102,6 +102,7 @@ enum ProjectVideoSourceType {
 enum EnquiryStatus {
   NEW
   CONTACTED
+  FOLLOW_UP
   QUALIFIED
   SITE_VISIT_SCHEDULED
   CONVERTED
@@ -110,6 +111,10 @@ enum EnquiryStatus {
 }
 
 enum EnquirySource {
+  GENERAL_ENQUIRY
+  PROJECT_ENQUIRY
+  BROCHURE_DOWNLOAD
+  CONTACT_FORM
   WEB_MODAL
   WHATSAPP_ASSISTANT
   CONTACT_PAGE
@@ -187,6 +192,7 @@ model AdminUser {
   uploadedMedia        MediaAsset[]           @relation("MediaUploadedBy")
   enquiryNotes         EnquiryNote[]          @relation("EnquiryNoteAuthor")
   enquiryStatusChanges EnquiryStatusHistory[] @relation("EnquiryStatusChangedBy")
+  assignedEnquiries    Enquiry[]              @relation("EnquiryAssignedTo")
   createdRevisions     ContentRevision[]      @relation("RevisionCreatedBy")
   auditLogs            AuditLog[]             @relation("AuditActor")
 
@@ -515,27 +521,35 @@ model MediaAsset {
 // ============================================================================
 
 model Enquiry {
-  id                  String        @id @default(uuid()) @db.Uuid
-  siteId              String        @db.Uuid
-  projectId           String?       @db.Uuid
-  projectNameSnapshot String?       @db.VarChar(200)
-  projectSlugSnapshot String?       @db.VarChar(160)
-  fullName            String        @db.VarChar(160)
-  email               String        @db.VarChar(255)
-  mobile              String        @db.VarChar(32)
-  message             String?       @db.Text
-  consentAccepted     Boolean       @default(false)
-  source              EnquirySource @default(WEB_MODAL)
-  status              EnquiryStatus @default(NEW)
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  id                    String        @id @default(uuid()) @db.Uuid
+  siteId                String        @db.Uuid
+  projectId             String?       @db.Uuid
+  projectNameSnapshot   String?       @db.VarChar(200)
+  projectSlugSnapshot   String?       @db.VarChar(160)
+  brochureTitleSnapshot String?       @db.VarChar(200)
+  fullName              String        @db.VarChar(160)
+  email                 String        @db.VarChar(255)
+  mobile                String        @db.VarChar(32)
+  message               String?       @db.Text
+  consentAccepted       Boolean       @default(false)
+  source                EnquirySource @default(GENERAL_ENQUIRY)
+  status                EnquiryStatus @default(NEW)
+  assignedToId          String?       @db.Uuid
+  followUpAt            DateTime?
+  idempotencyKey        String?       @unique @db.VarChar(128)
+  anonymizedAt          DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
   site          Site                   @relation(fields: [siteId], references: [id], onDelete: Restrict)
   project       Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  assignedTo    AdminUser?             @relation("EnquiryAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
   notes         EnquiryNote[]
   statusHistory EnquiryStatusHistory[]
 
   @@index([siteId, status, createdAt])
+  @@index([siteId, followUpAt])
+  @@index([assignedToId])
   @@index([projectId])
   @@index([email])
 }
