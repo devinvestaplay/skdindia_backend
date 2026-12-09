@@ -1,9 +1,16 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
+import { AuthController } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
+import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { RolesGuard } from './guards/roles.guard.js';
+import { SiteAccessGuard } from './guards/site-access.guard.js';
 
-/**
- * AuthModule — Phase 1 foundation.
- * Future phases will add JWT access/refresh token strategies, login/logout/refresh
- * endpoints, and RBAC guards.
- */
-@Module({})
+@Global()
+@Module({
+  imports: [JwtModule.register({})],
+  controllers: [AuthController],
+  providers: [AuthService, JwtAuthGuard, RolesGuard, SiteAccessGuard],
+  exports: [AuthService, JwtAuthGuard, RolesGuard, SiteAccessGuard, JwtModule],
+})
 export class AuthModule {}

@@ -55,7 +55,40 @@ src/
     └── audit-logs/             # Immutable admin action & publishing audit trail
 ```
 
-## 5. Security & Operational Baseline (Phase 1)
+## 5. Authentication, Session & Site-Scoped Authorization (Phase 3)
+
+- **Password Hashing**: `argon2` (`Argon2id`) via `AuthService`. No plaintext passwords or public admin registration endpoints exist.
+- **Bootstrap CLI**: Initial `SUPER_ADMIN` accounts are created locally via `npm run admin:bootstrap` (`src/cli/bootstrap-admin.ts`) with interactive hidden password input (minimum 12 characters).
+- **JWT & Refresh Token Rotation**:
+  - Short-lived JWT access tokens (`JWT_ACCESS_TTL_SECONDS`, default `900`s) signed with `JWT_ACCESS_SECRET`.
+  - Opaque 384-bit random refresh tokens hashed with SHA-256 and persisted in `RefreshToken`.
+  - Refreshing rotates the token and revokes the old one. Presenting a previously revoked refresh token triggers **replay detection**, revoking all active sessions for that `AdminUser`.
+- **HttpOnly Cookie & Same-Origin Next.js BFF**:
+  - NestJS sets `skd_access_token` (`Path=/api`) and `skd_refresh_token` (`Path=/api/auth`) as `HttpOnly`, `SameSite=lax` (or `COOKIE_SAME_SITE`), `Secure` in production.
+  - The `skdempire` Next.js app proxies `/admin/*` requests through same-origin BFF Route Handlers (`/api/admin/*`) using server-only `CMS_BACKEND_URL`, keeping tokens out of `localStorage`/`sessionStorage` and client JavaScript.
+- **RBAC & Site-Scoped Authorization**:
+  - `JwtAuthGuard` validates Bearer or `skd_access_token` cookies and verifies `AdminUser.isActive`.
+  - `RolesGuard` enforces global `AdminRole` (`SUPER_ADMIN`, `ADMIN`, `EDITOR`, `VIEWER`).
+  - `SiteAccessGuard` resolves `X-Site-Key` or `?site=` (`skd-empire` or `skd-india`) and verifies `AdminSiteAccess` (`ADMIN`, `EDITOR`, `VIEWER`), granting `SUPER_ADMIN` access to all active sites.
+- **Rate Limiting**: `@nestjs/throttler` protects `POST /api/auth/login` and `POST /api/auth/refresh`.
+
+## 6. Environment Variables & Local Development
+
+### Backend (`skdindia_backend/.env`)
+- `NODE_ENV`, `PORT` (`4000`), `CORS_ORIGINS`
+- `DATABASE_URL` (PostgreSQL 17 `skdindia_cms`)
+- `JWT_ACCESS_SECRET` (required, >= 32 chars), `JWT_ACCESS_TTL_SECONDS` (`900`), `REFRESH_TOKEN_TTL_DAYS` (`7`)
+- `COOKIE_SECURE` (`false` in local HTTP dev, `true` in HTTPS production), `COOKIE_SAME_SITE` (`lax`)
+
+### Frontend (`skdempire/.env.local`)
+- `CMS_BACKEND_URL` (server-only, e.g. `http://127.0.0.1:4000` locally or internal backend URL in production)
+
+### Local Development
+1. Start backend (`skdindia_backend`): `npm run start:dev` (port `4000`).
+2. Bootstrap first `SUPER_ADMIN`: `npm run admin:bootstrap`.
+3. Start frontend (`skdempire`): `npm run dev` (port `3000`), then visit `http://localhost:3000/admin/login`.
+
+## 7. Security & Operational Baseline
 
 - Global API prefix `/api`
 - Strict CORS allowlist driven by `CORS_ORIGINS` environment variable

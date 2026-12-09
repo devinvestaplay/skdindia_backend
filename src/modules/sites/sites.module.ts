@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { SitesController } from './sites.controller.js';
 
 /**
- * SitesModule — Phase 1 foundation.
- * Future phases will manage SKD Group tenant sites (SKD Empire and SKD India)
+ * SitesModule — manages SKD Group tenant sites (SKD Empire and SKD India)
  * and site-scoped configuration.
  */
-@Module({})
+@Module({
+  controllers: [SitesController],
+})
 export class SitesModule {}

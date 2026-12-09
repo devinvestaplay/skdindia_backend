@@ -93,6 +93,12 @@ enum MediaType {
   DOCUMENT
 }
 
+enum ProjectVideoSourceType {
+  YOUTUBE
+  DIRECT_URL
+  UPLOADED
+}
+
 enum EnquiryStatus {
   NEW
   CONTACTED
@@ -246,6 +252,8 @@ model Project {
   coverMedia   MediaAsset?          @relation("ProjectCoverMedia", fields: [coverMediaId], references: [id], onDelete: SetNull)
   projectSites ProjectSite[]
   galleryItems ProjectGalleryItem[]
+  videos       ProjectVideo[]
+  documents    ProjectDocument[]
   highlights   ProjectHighlight[]
   sectorDetail ProjectSectorDetail?
   testimonials Testimonial[]
@@ -288,6 +296,50 @@ model ProjectGalleryItem {
 
   project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
   media   MediaAsset @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+
+  @@index([projectId, sortOrder])
+  @@index([mediaId])
+}
+
+model ProjectVideo {
+  id              String                 @id @default(uuid()) @db.Uuid
+  projectId       String                 @db.Uuid
+  mediaId         String?                @db.Uuid
+  sourceType      ProjectVideoSourceType
+  title           String?                @db.VarChar(200)
+  videoUrl        String                 @db.VarChar(1000)
+  youtubeVideoId  String?                @db.VarChar(32)
+  autoplay        Boolean                @default(true)
+  muted           Boolean                @default(true)
+  loop            Boolean                @default(true)
+  startSeconds    Int                    @default(0)
+  durationSeconds Int?                   @default(10)
+  showControls    Boolean                @default(false)
+  sortOrder       Int                    @default(0)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  media   MediaAsset? @relation("ProjectVideoMedia", fields: [mediaId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, sortOrder])
+  @@index([mediaId])
+}
+
+model ProjectDocument {
+  id            String   @id @default(uuid()) @db.Uuid
+  projectId     String   @db.Uuid
+  mediaId       String?  @db.Uuid
+  title         String   @db.VarChar(200)
+  downloadLabel String   @db.VarChar(120)
+  documentUrl   String   @db.VarChar(1000)
+  isVisible     Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  media   MediaAsset? @relation("ProjectDocumentMedia", fields: [mediaId], references: [id], onDelete: SetNull)
 
   @@index([projectId, sortOrder])
   @@index([mediaId])
@@ -448,6 +500,8 @@ model MediaAsset {
   uploadedBy          AdminUser?           @relation("MediaUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
   projectCovers       Project[]            @relation("ProjectCoverMedia")
   projectGalleryItems ProjectGalleryItem[]
+  projectVideos       ProjectVideo[]       @relation("ProjectVideoMedia")
+  projectDocuments    ProjectDocument[]    @relation("ProjectDocumentMedia")
   pageSections        PageSection[]        @relation("PageSectionMedia")
   testimonials        Testimonial[]        @relation("TestimonialPhotoMedia")
   seoOgImages         SeoMeta[]            @relation("SeoOgImageMedia")

@@ -3,7 +3,7 @@
 Base URL prefix: `/api`  
 Interactive Swagger/OpenAPI UI: `/api/docs`
 
-## 1. Phase 1 Implemented Endpoints
+## 1. Implemented Endpoints (Phases 1–3)
 
 ### `GET /api/health`
 Verifies that the NestJS service is up and accepting requests.
@@ -15,6 +15,17 @@ Verifies that the NestJS service is up and accepting requests.
   "service": "skdindia-backend"
 }
 ```
+
+### Authentication (`/api/auth/*`)
+- `POST /api/auth/login` — Rate-limited (`15/min`). Validates email/password via Argon2id, issues `skd_access_token` and `skd_refresh_token` HttpOnly cookies, logs `LOGIN` in `AuditLog`.
+- `POST /api/auth/refresh` — Rate-limited (`20/min`). Rotates refresh token from `skd_refresh_token` cookie (or body). Detects token replay and revokes all active sessions for the user on reuse.
+- `POST /api/auth/logout` — Revokes refresh token, clears HttpOnly cookies, and logs `LOGOUT`.
+- `GET /api/auth/me` — Protected (`JwtAuthGuard`). Returns authenticated `AdminUser` profile (no `passwordHash`) and authorized `sites` (`skd-empire`, `skd-india`).
+
+### Admin Sites & Dashboard (`/api/admin/*`)
+- `GET /api/admin/sites` — Protected (`JwtAuthGuard`). Returns active sites authorized for the current admin.
+- `GET /api/admin/dashboard/overview?site=<siteKey>` — Protected (`JwtAuthGuard`, `SiteAccessGuard`). Returns real PostgreSQL counts (`totalProjects`, `publishedProjects`, `draftProjects`, `newEnquiries`, `totalEnquiries`, `publishedPages`, `mediaAssets`) scoped to the selected site.
+- `GET /api/admin/dashboard/recent-activity?site=<siteKey>&limit=15` — Protected (`JwtAuthGuard`, `SiteAccessGuard`). Returns recent `AuditLog` entries scoped to the selected site.
 
 ---
 
