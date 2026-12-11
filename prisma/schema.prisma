@@ -122,6 +122,12 @@ enum EnquirySource {
   OTHER
 }
 
+enum TestimonialType {
+  TEXT
+  IMAGE
+  VIDEO
+}
+
 enum SeoEntityType {
   SITE
   PAGE
@@ -162,16 +168,17 @@ model Site {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  adminAccesses    AdminSiteAccess[]
-  projectSites     ProjectSite[]
-  pages            Page[]
-  mediaAssets      MediaAsset[]
-  enquiries        Enquiry[]
-  testimonials     Testimonial[]
-  seoMetas         SeoMeta[]
-  settings         SiteSetting[]
-  contentRevisions ContentRevision[]
-  auditLogs        AuditLog[]
+  adminAccesses     AdminSiteAccess[]
+  projectSites      ProjectSite[]
+  pages             Page[]
+  mediaAssets       MediaAsset[]
+  enquiries         Enquiry[]
+  enquiryDailyLocks ProjectEnquiryDailyLock[]
+  testimonials      Testimonial[]
+  seoMetas          SeoMeta[]
+  settings          SiteSetting[]
+  contentRevisions  ContentRevision[]
+  auditLogs         AuditLog[]
 
   @@index([isActive])
 }
@@ -255,7 +262,7 @@ model Project {
   createdAt       DateTime               @default(now())
   updatedAt       DateTime               @updatedAt
 
-  coverMedia   MediaAsset?          @relation("ProjectCoverMedia", fields: [coverMediaId], references: [id], onDelete: SetNull)
+  coverMedia   MediaAsset?               @relation("ProjectCoverMedia", fields: [coverMediaId], references: [id], onDelete: SetNull)
   projectSites ProjectSite[]
   galleryItems ProjectGalleryItem[]
   videos       ProjectVideo[]
@@ -264,7 +271,8 @@ model Project {
   sectorDetail ProjectSectorDetail?
   testimonials Testimonial[]
   enquiries    Enquiry[]
-  revisions    ContentRevision[]    @relation("ProjectRevisions")
+  dailyLocks   ProjectEnquiryDailyLock[]
+  revisions    ContentRevision[]         @relation("ProjectRevisions")
 
   @@index([publishStatus, lifecycleStatus])
   @@index([category, publishStatus])
@@ -502,15 +510,16 @@ model MediaAsset {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  site                Site?                @relation(fields: [siteId], references: [id], onDelete: SetNull)
-  uploadedBy          AdminUser?           @relation("MediaUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
-  projectCovers       Project[]            @relation("ProjectCoverMedia")
-  projectGalleryItems ProjectGalleryItem[]
-  projectVideos       ProjectVideo[]       @relation("ProjectVideoMedia")
-  projectDocuments    ProjectDocument[]    @relation("ProjectDocumentMedia")
-  pageSections        PageSection[]        @relation("PageSectionMedia")
-  testimonials        Testimonial[]        @relation("TestimonialPhotoMedia")
-  seoOgImages         SeoMeta[]            @relation("SeoOgImageMedia")
+  site                       Site?                @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  uploadedBy                 AdminUser?           @relation("MediaUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  projectCovers              Project[]            @relation("ProjectCoverMedia")
+  projectGalleryItems        ProjectGalleryItem[]
+  projectVideos              ProjectVideo[]       @relation("ProjectVideoMedia")
+  projectDocuments           ProjectDocument[]    @relation("ProjectDocumentMedia")
+  pageSections               PageSection[]        @relation("PageSectionMedia")
+  testimonials               Testimonial[]        @relation("TestimonialPhotoMedia")
+  testimonialVideoThumbnails Testimonial[]        @relation("TestimonialVideoThumbnailMedia")
+  seoOgImages                SeoMeta[]            @relation("SeoOgImageMedia")
 
   @@index([siteId, isShared])
   @@index([mediaType])
@@ -541,11 +550,12 @@ model Enquiry {
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
-  site          Site                   @relation(fields: [siteId], references: [id], onDelete: Restrict)
-  project       Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  assignedTo    AdminUser?             @relation("EnquiryAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  site          Site                     @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  project       Project?                 @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  assignedTo    AdminUser?               @relation("EnquiryAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
   notes         EnquiryNote[]
   statusHistory EnquiryStatusHistory[]
+  dailyLock     ProjectEnquiryDailyLock?
 
   @@index([siteId, status, createdAt])
   @@index([siteId, followUpAt])
@@ -584,52 +594,91 @@ model EnquiryStatusHistory {
   @@index([enquiryId, createdAt])
 }
 
+model ProjectEnquiryDailyLock {
+  id              String   @id @default(uuid()) @db.Uuid
+  siteId          String   @db.Uuid
+  projectId       String?  @db.Uuid
+  projectKey      String   @db.VarChar(200)
+  normalizedPhone String   @db.VarChar(20)
+  businessDate    String   @db.VarChar(10)
+  enquiryId       String   @unique @db.Uuid
+  createdAt       DateTime @default(now())
+
+  site    Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  enquiry Enquiry  @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, projectKey, normalizedPhone, businessDate])
+  @@index([siteId, businessDate])
+  @@index([projectId])
+}
+
 // ============================================================================
 // Other Content (Testimonials, SEO, Site Settings, Audit Logs)
 // ============================================================================
 
 model Testimonial {
-  id            String        @id @default(uuid()) @db.Uuid
-  siteId        String        @db.Uuid
-  projectId     String?       @db.Uuid
-  customerName  String        @db.VarChar(160)
-  designation   String?       @db.VarChar(160)
-  projectName   String?       @db.VarChar(200)
-  quote         String        @db.Text
-  photoMediaId  String?       @db.Uuid
-  publishStatus PublishStatus @default(DRAFT)
-  sortOrder     Int           @default(0)
-  publishedAt   DateTime?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id                    String                  @id @default(uuid()) @db.Uuid
+  siteId                String                  @db.Uuid
+  projectId             String?                 @db.Uuid
+  customerName          String                  @db.VarChar(160)
+  designation           String?                 @db.VarChar(160)
+  customerLocation      String?                 @db.VarChar(160)
+  projectName           String?                 @db.VarChar(200)
+  quote                 String                  @db.Text
+  testimonialType       TestimonialType         @default(TEXT)
+  photoMediaId          String?                 @db.Uuid
+  videoSourceType       ProjectVideoSourceType?
+  videoUrl              String?                 @db.VarChar(1000)
+  youtubeVideoId        String?                 @db.VarChar(32)
+  videoThumbnailMediaId String?                 @db.Uuid
+  isFeatured            Boolean                 @default(false)
+  consentGiven          Boolean                 @default(false)
+  consentSource         String?                 @db.VarChar(255)
+  publishStatus         PublishStatus           @default(DRAFT)
+  sortOrder             Int                     @default(0)
+  publishedAt           DateTime?
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
 
-  site       Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  project    Project?    @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  photoMedia MediaAsset? @relation("TestimonialPhotoMedia", fields: [photoMediaId], references: [id], onDelete: SetNull)
+  site                Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  project             Project?    @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  photoMedia          MediaAsset? @relation("TestimonialPhotoMedia", fields: [photoMediaId], references: [id], onDelete: SetNull)
+  videoThumbnailMedia MediaAsset? @relation("TestimonialVideoThumbnailMedia", fields: [videoThumbnailMediaId], references: [id], onDelete: SetNull)
 
   @@index([siteId, publishStatus, sortOrder])
   @@index([projectId])
 }
 
 model SeoMeta {
-  id             String        @id @default(uuid()) @db.Uuid
-  siteId         String        @db.Uuid
-  entityType     SeoEntityType
-  entityId       String?       @db.Uuid
-  routePath      String?       @db.VarChar(255)
-  title          String        @db.VarChar(255)
-  description    String?       @db.Text
-  keywords       String[]      @default([])
-  ogImageMediaId String?       @db.Uuid
-  canonicalUrl   String?       @db.VarChar(500)
-  noIndex        Boolean       @default(false)
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  id                 String        @id @default(uuid()) @db.Uuid
+  siteId             String        @db.Uuid
+  entityType         SeoEntityType
+  entityId           String?       @db.Uuid
+  pageKey            String?       @db.VarChar(120)
+  routePath          String?       @db.VarChar(255)
+  siteName           String?       @db.VarChar(120)
+  title              String        @db.VarChar(255)
+  description        String?       @db.Text
+  keywords           String[]      @default([])
+  ogTitle            String?       @db.VarChar(255)
+  ogDescription      String?       @db.Text
+  ogImageMediaId     String?       @db.Uuid
+  ogImageUrl         String?       @db.VarChar(1000)
+  twitterTitle       String?       @db.VarChar(255)
+  twitterDescription String?       @db.Text
+  twitterCard        String?       @db.VarChar(40)
+  canonicalUrl       String?       @db.VarChar(500)
+  noIndex            Boolean       @default(false)
+  noFollow           Boolean       @default(false)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
   site         Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
   ogImageMedia MediaAsset? @relation("SeoOgImageMedia", fields: [ogImageMediaId], references: [id], onDelete: SetNull)
 
   @@unique([siteId, entityType, entityId])
+  @@unique([siteId, pageKey])
   @@unique([siteId, routePath])
   @@index([siteId, entityType])
 }

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -15,6 +16,10 @@ import type {
   ListEnquiriesQueryDto,
   UpdateEnquiryDto,
 } from './dto/enquiries.dto.js';
+import {
+  getIstCalendarContext,
+  normalizePhoneToE164,
+} from './enquiry-utils.js';
 
 function sanitizeCsvCell(value: string | number | boolean | null | undefined): string {
   const raw = value === null || value === undefined ? '' : String(value);
@@ -99,33 +104,75 @@ export class EnquiriesService {
       });
     }
 
-    const source = dto.source ?? (matchedProject ? 'PROJECT_ENQUIRY' : 'GENERAL_ENQUIRY');
+    const trimmedProject = dto.project?.trim() || null;
+    const trimmedProjectSlug = dto.projectSlug?.trim() || null;
+    const isGeneralEnquiryProject =
+      !trimmedProjectSlug &&
+      (!trimmedProject || trimmedProject.toLowerCase() === 'general enquiry');
+
+    let projectKey: string | null = null;
+    if (matchedProject) {
+      projectKey = `project:${matchedProject.id}`;
+    } else if (!isGeneralEnquiryProject) {
+      const rawProjectRef = (trimmedProjectSlug || trimmedProject || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (rawProjectRef) {
+        projectKey = `snapshot:${rawProjectRef.slice(0, 180)}`;
+      }
+    }
+
+    const source = dto.source ?? (projectKey ? 'PROJECT_ENQUIRY' : 'GENERAL_ENQUIRY');
     const projectNameSnapshot =
-      matchedProject?.name ?? dto.project ?? null;
+      matchedProject?.name ?? trimmedProject ?? null;
     const projectSlugSnapshot =
-      matchedProject?.slug ?? dto.projectSlug ?? null;
+      matchedProject?.slug ?? trimmedProjectSlug ?? null;
+    const normalizedPhone = normalizePhoneToE164(dto.mobile);
+    const { businessDate, eligibleAgainAt } = getIstCalendarContext();
 
-    // 60-second duplicate window protection for identical submissions
-    const sixtySecondsAgo = new Date(Date.now() - 60_000);
-    const recentDuplicate = await this.prisma.enquiry.findFirst({
-      where: {
-        siteId: site.id,
-        email: dto.email,
-        source,
-        projectNameSnapshot,
-        createdAt: { gte: sixtySecondsAgo },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, status: true, createdAt: true },
-    });
+    if (projectKey) {
+      const existingLock = await this.prisma.projectEnquiryDailyLock.findUnique({
+        where: {
+          siteId_projectKey_normalizedPhone_businessDate: {
+            siteId: site.id,
+            projectKey,
+            normalizedPhone,
+            businessDate,
+          },
+        },
+        select: { id: true },
+      });
+      if (existingLock) {
+        throw new ConflictException({
+          code: 'PROJECT_ENQUIRY_ALREADY_SUBMITTED',
+          message: 'You have already submitted an enquiry for this project today.',
+          eligibleAgainAt,
+        });
+      }
+    } else {
+      // 60-second duplicate window protection for general enquiries without a project
+      const sixtySecondsAgo = new Date(Date.now() - 60_000);
+      const recentDuplicate = await this.prisma.enquiry.findFirst({
+        where: {
+          siteId: site.id,
+          email: dto.email,
+          source,
+          projectNameSnapshot,
+          createdAt: { gte: sixtySecondsAgo },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, status: true, createdAt: true },
+      });
 
-    if (recentDuplicate) {
-      return {
-        id: recentDuplicate.id,
-        status: recentDuplicate.status,
-        createdAt: recentDuplicate.createdAt,
-        duplicate: true,
-      };
+      if (recentDuplicate) {
+        return {
+          id: recentDuplicate.id,
+          status: recentDuplicate.status,
+          createdAt: recentDuplicate.createdAt,
+          duplicate: true,
+        };
+      }
     }
 
     // Read Phase 7A contact settings for optional default lead assignment & notification flag
@@ -159,42 +206,73 @@ export class EnquiriesService {
       // Settings lookup must never block enquiry persistence
     }
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const enquiry = await tx.enquiry.create({
-        data: {
-          siteId: site.id,
-          projectId: matchedProject?.id ?? null,
-          projectNameSnapshot,
-          projectSlugSnapshot,
-          brochureTitleSnapshot: dto.brochureTitle ?? null,
-          fullName: dto.fullName,
-          email: dto.email,
-          mobile: dto.mobile,
-          message: dto.message ?? null,
-          consentAccepted: true,
-          source,
-          status: 'NEW',
-          assignedToId: defaultAssigneeId,
-          idempotencyKey,
-        },
-        select: {
-          id: true,
-          status: true,
-          createdAt: true,
-        },
-      });
+    let created: { id: string; status: string; createdAt: Date };
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        const enquiry = await tx.enquiry.create({
+          data: {
+            siteId: site.id,
+            projectId: matchedProject?.id ?? null,
+            projectNameSnapshot,
+            projectSlugSnapshot,
+            brochureTitleSnapshot: dto.brochureTitle ?? null,
+            fullName: dto.fullName,
+            email: dto.email,
+            mobile: normalizedPhone,
+            message: dto.message ?? null,
+            consentAccepted: true,
+            source,
+            status: 'NEW',
+            assignedToId: defaultAssigneeId,
+            idempotencyKey,
+          },
+          select: {
+            id: true,
+            status: true,
+            createdAt: true,
+          },
+        });
 
-      await tx.enquiryStatusHistory.create({
-        data: {
-          enquiryId: enquiry.id,
-          fromStatus: null,
-          toStatus: 'NEW',
-          reason: `Submitted via ${source}`,
-        },
-      });
+        if (projectKey) {
+          await tx.projectEnquiryDailyLock.create({
+            data: {
+              siteId: site.id,
+              projectId: matchedProject?.id ?? null,
+              projectKey,
+              normalizedPhone,
+              businessDate,
+              enquiryId: enquiry.id,
+            },
+          });
+        }
 
-      return enquiry;
-    });
+        await tx.enquiryStatusHistory.create({
+          data: {
+            enquiryId: enquiry.id,
+            fromStatus: null,
+            toStatus: 'NEW',
+            reason: `Submitted via ${source}`,
+          },
+        });
+
+        return enquiry;
+      });
+    } catch (err: unknown) {
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as { code?: string }).code === 'P2002' &&
+        projectKey
+      ) {
+        throw new ConflictException({
+          code: 'PROJECT_ENQUIRY_ALREADY_SUBMITTED',
+          message: 'You have already submitted an enquiry for this project today.',
+          eligibleAgainAt,
+        });
+      }
+      throw err;
+    }
 
     if (notificationsEnabled) {
       // Outbound mail transport is not configured yet; log safely without PII.

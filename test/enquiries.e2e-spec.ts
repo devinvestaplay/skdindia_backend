@@ -1,11 +1,12 @@
 import 'dotenv/config';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConflictException, INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as argon2 from 'argon2';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
+import { EnquiriesService } from '../src/modules/enquiries/enquiries.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 function extractCookieValue(setCookieHeaders: string[] | undefined, name: string): string | undefined {
@@ -37,7 +38,9 @@ describe('Enquiries & Lead Management — SKD Empire (e2e)', () => {
   let viewerId = '';
   let skdEmpireId = '';
   let testProjectId = '';
+  let secondProjectId = '';
   const testProjectSlug = `e2e-enquiry-project-${suffix}`;
+  const secondProjectSlug = `e2e-enquiry-project-2-${suffix}`;
 
   let adminToken = '';
   let editorToken = '';
@@ -83,6 +86,23 @@ describe('Enquiries & Lead Management — SKD Empire (e2e)', () => {
       },
     });
     testProjectId = project.id;
+
+    const project2 = await prisma.project.create({
+      data: {
+        slug: secondProjectSlug,
+        name: 'E2E Enquiry Villa',
+        category: 'RESIDENTIAL',
+        lifecycleStatus: 'LAUNCHED',
+        publishStatus: 'PUBLISHED',
+        projectSites: {
+          create: {
+            siteId: skdEmpireId,
+            isPrimary: true,
+          },
+        },
+      },
+    });
+    secondProjectId = project2.id;
 
     const passwordHash = await argon2.hash(testPassword, { type: argon2.argon2id });
 
@@ -153,9 +173,13 @@ describe('Enquiries & Lead Management — SKD Empire (e2e)', () => {
         where: { id: { in: createdEnquiryIds } },
       });
     }
-    if (testProjectId) {
-      await prisma.projectSite.deleteMany({ where: { projectId: testProjectId } });
-      await prisma.project.delete({ where: { id: testProjectId } }).catch(() => undefined);
+    const projIds = [testProjectId, secondProjectId].filter(Boolean);
+    if (projIds.length > 0) {
+      await prisma.projectEnquiryDailyLock.deleteMany({
+        where: { projectId: { in: projIds } },
+      });
+      await prisma.projectSite.deleteMany({ where: { projectId: { in: projIds } } });
+      await prisma.project.deleteMany({ where: { id: { in: projIds } } });
     }
     const userIds = [adminId, editorId, viewerId].filter(Boolean);
     if (userIds.length > 0) {
@@ -335,5 +359,196 @@ describe('Enquiries & Lead Management — SKD Empire (e2e)', () => {
     expect(scrubbed.fullName).toBe('Anonymized Lead');
     expect(scrubbed.email).toMatch(/^anonymized-.*@redacted\.invalid$/);
     expect(scrubbed.anonymizedAt).not.toBeNull();
+  });
+
+  it('enforces same-day duplicate project enquiry prevention with 409 Conflict and concurrency safety', async () => {
+    // 1. Same phone (+91 98765 43210 already submitted for testProjectSlug in earlier test)
+    //    Submitting again with national format 9876543210 and new idempotencyKey -> 409 Conflict
+    const dupRes = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'Duplicate Visitor',
+        email: `dup-${suffix}@example.com`,
+        mobile: '9876543210',
+        projectSlug: testProjectSlug,
+        consent: true,
+        source: 'PROJECT_ENQUIRY',
+        idempotencyKey: `dup-key-${suffix}`,
+      })
+      .expect(409);
+
+    expect(dupRes.body.code).toBe('PROJECT_ENQUIRY_ALREADY_SUBMITTED');
+    expect(dupRes.body.eligibleAgainAt).toBeDefined();
+    expect(dupRes.body.enquiryId).toBeUndefined();
+
+    // 2. Same phone for DIFFERENT project on same day -> 201 Accepted
+    const diffProjRes = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'Same Visitor Other Project',
+        email: `other-proj-${suffix}@example.com`,
+        mobile: '09876543210',
+        projectSlug: secondProjectSlug,
+        consent: true,
+        source: 'PROJECT_ENQUIRY',
+        idempotencyKey: `other-proj-${suffix}`,
+      })
+      .expect(201);
+    createdEnquiryIds.push(diffProjRes.body.id as string);
+
+    // 3. Concurrent submissions for different phone on secondProjectSlug -> 1 succeeds, 1 gets 409
+    const [r1, r2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/public/sites/skd-empire/enquiries')
+        .send({
+          fullName: 'Concurrent A',
+          email: `conc-a-${suffix}@example.com`,
+          mobile: '9811122233',
+          projectSlug: secondProjectSlug,
+          consent: true,
+          idempotencyKey: `conc-1-${suffix}`,
+        }),
+      request(app.getHttpServer())
+        .post('/api/public/sites/skd-empire/enquiries')
+        .send({
+          fullName: 'Concurrent B',
+          email: `conc-b-${suffix}@example.com`,
+          mobile: '+919811122233',
+          projectSlug: secondProjectSlug,
+          consent: true,
+          idempotencyKey: `conc-2-${suffix}`,
+        }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+    const winner = r1.status === 201 ? r1 : r2;
+    createdEnquiryIds.push(winner.body.id as string);
+
+    // 4. Hardcoded frontend project without a DB Project row (e.g. YEIDA Sector 18 Residential Plots)
+    const hardcodedPhone = `98${String(suffix).slice(-8).padStart(8, '0')}`;
+    const hardcodedFirst = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'Hardcoded Project Visitor',
+        email: `hc-1-${suffix}@example.com`,
+        mobile: `+91 ${hardcodedPhone}`,
+        project: 'YEIDA Sector 18 Residential Plots',
+        consent: true,
+        source: 'PROJECT_ENQUIRY',
+        idempotencyKey: `hc-1-${suffix}`,
+      })
+      .expect(201);
+    createdEnquiryIds.push(hardcodedFirst.body.id as string);
+
+    // Same visitor submitting via slug/different phone format on same IST day -> 409 Conflict
+    const hardcodedDup = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'Hardcoded Project Visitor',
+        email: `hc-2-${suffix}@example.com`,
+        mobile: `0${hardcodedPhone}`,
+        project: 'YEIDA Sector 18 Residential Plots',
+        projectSlug: 'yeida-sector-18-residential-plots',
+        consent: true,
+        source: 'PROJECT_ENQUIRY',
+        idempotencyKey: `hc-2-${suffix}`,
+      })
+      .expect(409);
+    expect(hardcodedDup.body.code).toBe('PROJECT_ENQUIRY_ALREADY_SUBMITTED');
+
+    const hardcodedRows = await prisma.enquiry.count({
+      where: {
+        id: { in: [hardcodedFirst.body.id as string] },
+        mobile: `+91${hardcodedPhone}`,
+      },
+    });
+    expect(hardcodedRows).toBe(1);
+
+    // 5. Same phone and project on the next IST calendar day is accepted
+    await prisma.projectEnquiryDailyLock.update({
+      where: { enquiryId: hardcodedFirst.body.id as string },
+      data: { businessDate: '2026-01-01' },
+    });
+    const nextDayRes = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'Hardcoded Visitor Next Day',
+        email: `nextday-${suffix}@example.com`,
+        mobile: hardcodedPhone,
+        project: 'YEIDA Sector 18 Residential Plots',
+        consent: true,
+        source: 'PROJECT_ENQUIRY',
+        idempotencyKey: `nextday-${suffix}`,
+      })
+      .expect(201);
+    createdEnquiryIds.push(nextDayRes.body.id as string);
+
+    // 6. General enquiry without a project retains existing behavior (not blocked by daily project lock)
+    const gen1 = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'General Visitor One',
+        email: `gen-1-${suffix}@example.com`,
+        mobile: hardcodedPhone,
+        project: 'General Enquiry',
+        consent: true,
+        source: 'GENERAL_ENQUIRY',
+        idempotencyKey: `gen-1-${suffix}`,
+      })
+      .expect(201);
+    createdEnquiryIds.push(gen1.body.id as string);
+
+    const gen2 = await request(app.getHttpServer())
+      .post('/api/public/sites/skd-empire/enquiries')
+      .send({
+        fullName: 'General Visitor Two',
+        email: `gen-2-${suffix}@example.com`,
+        mobile: hardcodedPhone,
+        project: 'General Enquiry',
+        consent: true,
+        source: 'GENERAL_ENQUIRY',
+        idempotencyKey: `gen-2-${suffix}`,
+      })
+      .expect(201);
+    createdEnquiryIds.push(gen2.body.id as string);
+
+    // 7. Ten simultaneous submissions for the same project & phone -> exactly 1 accepted, 9 blocked by ConflictException
+    const enquiriesService = app.get(EnquiriesService);
+    const burstPhone = `97${String(suffix).slice(-8).padStart(8, '0')}`;
+    const burstResults = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, idx) =>
+        enquiriesService.createPublicEnquiry('skd-empire', {
+          fullName: `Burst Visitor ${idx}`,
+          email: `burst-${idx}-${suffix}@example.com`,
+          mobile: idx % 2 === 0 ? burstPhone : `+91 ${burstPhone}`,
+          project: 'YEIDA Sector 18 Residential Plots',
+          consent: true,
+          source: 'PROJECT_ENQUIRY',
+          idempotencyKey: `burst-${idx}-${suffix}`,
+        }),
+      ),
+    );
+    const burstAccepted = burstResults.filter(
+      (r): r is PromiseFulfilledResult<{ id: string; status: string; createdAt: Date }> =>
+        r.status === 'fulfilled',
+    );
+    const burstRejected = burstResults.filter(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+    expect(burstAccepted).toHaveLength(1);
+    expect(burstRejected).toHaveLength(9);
+    for (const rej of burstRejected) {
+      expect(rej.reason).toBeInstanceOf(ConflictException);
+    }
+    createdEnquiryIds.push(burstAccepted[0].value.id);
+
+    const burstDbCount = await prisma.enquiry.count({
+      where: {
+        mobile: `+91${burstPhone}`,
+        projectNameSnapshot: 'YEIDA Sector 18 Residential Plots',
+      },
+    });
+    expect(burstDbCount).toBe(1);
   });
 });

@@ -86,7 +86,7 @@ src/
 ### Local Development
 1. Start backend (`skdindia_backend`): `npm run start:dev` (port `4000`).
 2. Bootstrap first `SUPER_ADMIN`: `npm run admin:bootstrap`.
-3. Start frontend (`skdempire`): `npm run dev` (port `3000`), then visit `http://localhost:3000/admin/login`.
+3. Start frontend (`skdempire`): `npm run dev` (port `3000`), then visit `http://localhost:3001/admin/login`.
 
 ## 7. Security & Operational Baseline
 

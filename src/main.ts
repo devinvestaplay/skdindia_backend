@@ -12,7 +12,20 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
 
   app.use(cookieParser());
-  app.use('/uploads', express.static(join(process.cwd(), 'uploads')));
+  app.use((_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  app.use(
+    '/uploads',
+    express.static(join(process.cwd(), 'uploads'), {
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    }),
+  );
   app.setGlobalPrefix('api');
 
   const rawCorsOrigins = configService.get<string>('CORS_ORIGINS', '');
@@ -39,20 +52,25 @@ async function bootstrap() {
     }),
   );
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('SKD India CMS API')
-    .setDescription(
-      'Centralized multi-site CMS backend for SKD Group (SKD Empire and SKD India).',
-    )
-    .setVersion('1.0.0')
-    .addBearerAuth()
-    .build();
+  const isProd = configService.get<string>('NODE_ENV') === 'production';
+  const enableSwagger = configService.get<string>('ENABLE_SWAGGER') === 'true';
+  if (!isProd || enableSwagger) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('SKD India CMS API')
+      .setDescription(
+        'Centralized multi-site CMS backend for SKD Group (SKD Empire and SKD India).',
+      )
+      .setVersion('1.0.0')
+      .addBearerAuth()
+      .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document, {
-    useGlobalPrefix: true,
-  });
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, document, {
+      useGlobalPrefix: true,
+    });
+  }
 
+  app.enableShutdownHooks();
   const port = configService.get<number>('PORT', 4000);
   await app.listen(port);
 }

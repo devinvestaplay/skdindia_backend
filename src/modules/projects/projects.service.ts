@@ -11,6 +11,7 @@ import {
 import type { MediaType, Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type { ResolvedSiteContext } from '../auth/auth.types.js';
+import { validateUploadedMediaFile } from '../media/media-validation.js';
 import type { ListProjectsQueryDto } from './dto/list-projects-query.dto.js';
 import type {
   CreateExternalMediaDto,
@@ -706,51 +707,26 @@ export class ProjectsService {
     file: UploadedFilePayload | undefined,
   ) {
     this.assertSkdEmpireScope(site);
-    if (!file) {
-      throw new BadRequestException('File is required');
-    }
+    const mediaType = validateUploadedMediaFile(file);
+    const validatedFile = file!;
 
-    const mimeToType: Record<string, MediaType> = {
-      'image/jpeg': 'IMAGE',
-      'image/png': 'IMAGE',
-      'image/webp': 'IMAGE',
-      'image/svg+xml': 'SVG',
-      'video/mp4': 'VIDEO',
-      'video/webm': 'VIDEO',
-      'application/pdf': 'DOCUMENT',
-    };
-
-    const mediaType = mimeToType[file.mimetype];
-    if (!mediaType) {
-      throw new BadRequestException(
-        `Unsupported file type "${file.mimetype}". Allowed: JPEG, PNG, WebP, SVG, MP4, WebM, PDF.`,
-      );
-    }
-
-    const maxBytes = mediaType === 'VIDEO' ? 25 * 1024 * 1024 : 10 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      throw new BadRequestException(
-        `File size exceeds limit (${Math.round(maxBytes / (1024 * 1024))} MB max)`,
-      );
-    }
-
-    const safeExt = extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '');
+    const safeExt = extname(validatedFile.originalname).replace(/[^a-zA-Z0-9.]/g, '');
     const fileId = randomUUID();
     const storedFileName = `${fileId}${safeExt}`;
     const storageKey = `${SKD_EMPIRE_SITE_KEY}/${storedFileName}`;
     const targetDir = join(process.cwd(), 'uploads', SKD_EMPIRE_SITE_KEY);
     await mkdir(targetDir, { recursive: true });
-    await writeFile(join(targetDir, storedFileName), file.buffer);
+    await writeFile(join(targetDir, storedFileName), validatedFile.buffer);
 
     const publicUrl = `/uploads/${storageKey}`;
     const asset = await this.prisma.mediaAsset.create({
       data: {
         siteId: site.id,
         isShared: false,
-        fileName: file.originalname.slice(0, 255),
-        mimeType: file.mimetype,
+        fileName: validatedFile.originalname.slice(0, 255),
+        mimeType: validatedFile.mimetype,
         mediaType,
-        sizeBytes: file.size,
+        sizeBytes: validatedFile.size,
         storageKey,
         publicUrl,
         uploadedById: actorId,

@@ -1,9 +1,14 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module.js';
+import { PrismaModule } from '../../prisma/prisma.module.js';
+import { PublicSeoController } from './public-seo.controller.js';
+import { SeoController } from './seo.controller.js';
+import { SeoService } from './seo.service.js';
 
-/**
- * SeoModule — Phase 1 foundation.
- * Future phases will manage per-site and per-page/project SEO metadata,
- * OpenGraph tags, and structured data.
- */
-@Module({})
+@Module({
+  imports: [PrismaModule, AuthModule],
+  controllers: [SeoController, PublicSeoController],
+  providers: [SeoService],
+  exports: [SeoService],
+})
 export class SeoModule {}

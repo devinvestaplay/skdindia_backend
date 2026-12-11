@@ -1,9 +1,13 @@
 import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module.js';
+import { PrismaModule } from '../../prisma/prisma.module.js';
+import { MediaController } from './media.controller.js';
+import { MediaService } from './media.service.js';
 
-/**
- * MediaModule — Phase 1 foundation.
- * Future phases will handle asset metadata, storage keys, and media library
- * organization across sites.
- */
-@Module({})
+@Module({
+  imports: [PrismaModule, AuthModule],
+  controllers: [MediaController],
+  providers: [MediaService],
+  exports: [MediaService],
+})
 export class MediaModule {}
